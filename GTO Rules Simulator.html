@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GTO Rules Simulator</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f3f1ea;--pn:#fff;--tx:#1d2a1f;--mut:#5d6b5f;--ac:#2f6b3a;--bd:#d8d4c6;--bad:#c62828}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10160f;--pn:#1a231a;--tx:#e8efe6;--mut:#9fb09f;--ac:#6fcf80;--bd:#2c382c;--bad:#ff8a80}}
+:root[data-theme="dark"]{--bg:#10160f;--pn:#1a231a;--tx:#e8efe6;--mut:#9fb09f;--ac:#6fcf80;--bd:#2c382c;--bad:#ff8a80}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+header{padding:8px 12px;border-bottom:1px solid var(--bd);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button{background:var(--pn);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:6px 10px;font:inherit;cursor:pointer}
+button.on{background:var(--ac);color:#fff;border-color:var(--ac)}button:disabled{opacity:.4}
+main{flex:1;display:flex;min-height:0}#v{flex:1;position:relative;min-width:0}canvas{width:100%;height:100%;display:block;touch-action:none}
+#hud{position:absolute;left:8px;top:8px;background:var(--pn);border:1px solid var(--bd);border-radius:20px;padding:3px 12px;font-size:13px}
+aside{width:310px;overflow:auto;padding:12px;background:var(--pn);border-left:1px solid var(--bd)}
+aside h4{margin:12px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--mut)}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+#msg{margin-top:10px;padding:8px;border-radius:8px;background:var(--bg);min-height:48px}#msg.bad{color:var(--bad)}#msg.good{color:var(--ac);font-weight:600}
+ol{margin:0;padding-left:18px;color:var(--mut)}li{margin:2px 0}
+i.s{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:4px;vertical-align:-1px;border:1px solid var(--bd)}
+@media(max-width:820px){main{flex-direction:column}aside{width:100%;max-height:46%;border-left:0;border-top:1px solid var(--bd)}}
+</style></head><body>
+<header><b>GTO Rules Simulator</b><span id="tabs"></span></header>
+<main><div id="v"><canvas id="c"></canvas><div id="hud"></div></div>
+<aside>
+<div id="tip"></div>
+<h4>Cadet</h4><div id="sl">Click a cadet to select.</div>
+<div class="row"><button id="pk">Pick up item</button></div>
+<div class="row"><button data-d="1,0">→ East</button><button data-d="-1,0">← West</button><button data-d="0,-1">↑ North</button><button data-d="0,1">↓ South</button></div>
+<div class="row" style="align-items:center"><span>Slide item:</span><button id="o-">◀</button><b id="ol">1</b><button id="o+">▶</button><button id="lay" class="on">Lay it down</button></div>
+<div id="why" style="color:var(--mut);margin-top:6px">Pick up an item, choose a direction, slide the ghost into place, then lay it down.</div>
+<div id="msg">Select a cadet, then click a cell to move. Finish is to the right (east).</div>
+<div class="row"><button id="nx" class="on" disabled>Next obstacle ▶</button><button id="rs">Reset</button></div>
+<h4>Colour code</h4>
+<div><i class="s" style="background:#1e6fd9"></i>Blue: in bound for persons only<br><i class="s" style="background:#fff"></i>White: in bound for all<br><i class="s" style="background:#d32f2f"></i>Red: out of bound for all<br><i class="s" style="background:#cfae78"></i>Sand: out of bound for all</div>
+<h4>Rules enforced</h4>
+<ol><li>Boundaries are infinite, so you can't go around the obstacle.</li><li>A gap wider than 4 ft (2 cells) can't be jumped.</li><li>Follow the colour rule.</li><li>Everyone and all material must be in before the next obstacle.</li><li>Two rigid objects can't be tied in a straight line.</li><li>Sand is out of bound for all.</li></ol>
+<h4>How to play</h4><div style="color:var(--mut)">One cell = 2 ft. Pick up an item from an adjacent cell. Choose a direction and slide the ghost (green = legal, red = illegal; the reason is shown). Fatta = 5 cells, balli = 7. It needs two supports on white, none on blue, and its balance point must lie between the supports, so it may overhang. Drag to rotate view, scroll to zoom.</div>
+</aside></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const LV=[
+{n:"Obstacle 1",p:"wbbw...wbbb",F:7,m:["plank","balli"],t:"A 6 ft ditch. You can't jump it, so choose the right material and bridge it."},
+{n:"Obstacle 2",p:"wbbw.....wbbbb",F:9,m:["plank","balli"],t:"A 10 ft ditch. Check the lengths before you place anything."},
+{n:"Obstacle 3",p:"wbbw...www...wbbbb",F:13,m:["plank","plank","balli"],t:"Two ditches with a white island between. Don't tie two rigid pieces in a straight line."},
+{n:"Obstacle 4",p:"wbbw.....w..bw...wbbb",F:17,m:["plank","balli"],t:"Long bridge, a 4 ft jump to a blue stone (persons only), then a final ditch. Carry the material with you."}];
+const NM={plank:"fatta",balli:"balli"},COL={b:0x1e6fd9,w:0xf5f5f5,r:0xd32f2f};
+const sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(45,1,.1,300),R=new THREE.WebGLRenderer({canvas:$("c"),antialias:true});
+R.setClearColor(0xbfd9ea);sc.add(new THREE.HemisphereLight(0xffffff,0x998866,.95));
+const sun=new THREE.DirectionalLight(0xffffff,.7);sun.position.set(8,20,10);sc.add(sun);
+const M=c=>new THREE.MeshLambertMaterial({color:c}),Bx=(w,h,d)=>new THREE.BoxGeometry(w,h,d);
+const mesh=(g,c,x,y,z,p)=>{const m=new THREE.Mesh(g,M(c));m.position.set(x,y,z);(p||sc).add(m);return m};
+mesh(Bx(300,.1,300),0xcfae78,0,-.1,0);
+for(let i=0;i<30;i++){const a=i/30*6.28,x=Math.cos(a)*38,z=Math.sin(a)*30;mesh(new THREE.CylinderGeometry(.3,.4,3,8),0x6b4a2b,x,1.5,z);mesh(new THREE.ConeGeometry(2,4.5,8),0x2f7d3a,x,5,z)}
+let Lv,lv=0,W,H,base,items,cad,sel,pen,t0,done,busy;
+const wx=x=>x-W/2+.5,wz=z=>z-H/2+.5,bs=(x,z)=>(x<0||z<0||x>=W||z>=H)?"o":base[z][x];
+const bridge=(x,z)=>items.some(i=>i.st=="placed"&&i.cells.some(c=>c[0]==x&&c[1]==z));
+const walk=(x,z)=>{const b=bs(x,z);return b=="b"||b=="w"||bridge(x,z)};
+function say(t,k){$("msg").textContent=t;$("msg").className=k||""}
+function bad(t){pen++;say("✗ "+t,"bad")}
+function load(i){lv=i;const d=LV[i];if(Lv)sc.remove(Lv);Lv=new THREE.Group();sc.add(Lv);
+ W=d.p.length;H=7;base=[];for(let z=0;z<H;z++)base.push([...d.p].map(c=>z==0||z==H-1?"r":(c=="."&&(z==1||z==H-2)?"r":c)));
+ for(let z=0;z<H;z++)for(let x=0;x<W;x++){const b=base[z][x];if(b==".")continue;mesh(Bx(.96,.1,.96),COL[b],wx(x),.05,wz(z),Lv);if(b=="w")mesh(Bx(.7,.02,.7),0xffc107,wx(x),.11,wz(z),Lv)}
+ [0,H-1].forEach(z=>mesh(Bx(200,.1,.96),COL.r,0,.04,wz(z),Lv));
+ mesh(Bx(.12,.12,H),0x2e7d32,wx(d.F)-.5,.13,0,Lv);
+ items=d.m.map((t,k)=>{const len=t=="plank"?5:7;let m;if(t=="plank")m=mesh(Bx(len,.12,.7),0xd8a85c,0,0,0,Lv);else{const g=new THREE.CylinderGeometry(.11,.11,len,10);g.rotateZ(Math.PI/2);m=mesh(g,0x8b5a2b,0,0,0,Lv)}
+  const it={t,len,st:"rest",x:0,z:1+k,cells:[],ax:"x",m,by:null};vis(it);return it});
+ cad=[[1,1],[1,2],[1,3],[1,4],[1,5],[2,3]].map((p,i)=>{const g=new THREE.Group();mesh(new THREE.CylinderGeometry(.22,.26,.8,10),0xffffff,0,.5,0,g);mesh(new THREE.SphereGeometry(.2,12,10),0xe0b48a,0,1.05,0,g);mesh(new THREE.CylinderGeometry(.21,.21,.08,10),0xffc107,0,1.2,0,g);
+  const c={x:p[0],z:p[1],m:g,q:[],carry:null,i};g.userData.c=c;g.position.set(wx(c.x),.1,wz(c.z));Lv.add(g);return c});
+ sel=null;pen=0;t0=0;done=false;$("nx").disabled=true;$("tip").innerHTML="<b>"+d.n+"</b><br>"+d.t;say("Select a cadet, then click a cell to move. Finish is to the right (east).");
+ st.r=Math.max(14,W*.85);document.querySelectorAll("#tabs button").forEach((b,j)=>b.classList.toggle("on",j==i));ui()}
+function vis(it){const m=it.m;if(it.st=="placed"){const a=it.cells[0],b=it.cells[it.len-1];m.position.set((wx(a[0])+wx(b[0]))/2,it.t=="plank"?.2:.24,(wz(a[1])+wz(b[1]))/2);m.rotation.y=it.ax=="x"?0:Math.PI/2;m.scale.set(1,1,1)}
+ else if(it.st=="rest"){m.position.set(wx(it.x),.35,wz(it.z));m.rotation.y=0;m.scale.set(.9/it.len,2.2,1.2)}}
+function ui(){$("sl").textContent=sel?`Cadet ${sel.i+1}`+(sel.carry?` · carrying ${NM[sel.carry.t]}`:" · hands free"):"Click a cadet to select."}
+function path(c,tx,tz,mg){const key=(x,z)=>z*W+x,prev={};prev[key(c.x,c.z)]=null;const q=[[c.x,c.z]];
+ while(q.length){const [x,z]=q.shift();if(x==tx&&z==tz)break;
+  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])for(let k=1;k<=mg+1;k++){const nx=x+dx*k,nz=z+dz*k;if(bs(nx,nz)=="o")break;if(walk(nx,nz)){const kk=key(nx,nz);if(!(kk in prev)){prev[kk]=[x,z,k>1];q.push([nx,nz])}break}}}
+ if(!(key(tx,tz) in prev))return null;const p=[];let x=tx,z=tz;while(prev[key(x,z)]){const [a,b,j]=prev[key(x,z)];p.unshift({x,z,j});x=a;z=b}return p}
+function move(c,tx,tz){const b=bs(tx,tz);
+ if(b=="o"){bad("Out of the boundary. It's infinite, you can't go around the obstacle.");return}
+ if(!walk(tx,tz)){bad(b=="r"?"Red is out of bound for everyone.":"Sand is out of bound for everyone.");return}
+ if(cad.some(o=>o!=c&&o.x==tx&&o.z==tz)){say("A teammate is standing there.");return}
+ if(c.x==tx&&c.z==tz)return;const p=path(c,tx,tz,2);
+ if(!p){bad(path(c,tx,tz,14)?"The gap is more than 4 ft, you can't jump it. Bridge it with material.":"You can't reach that spot.");return}
+ if(!t0)t0=performance.now();c.q=p;say("")}
+function pick(c){if(c.carry){say("Already carrying an item.");return}
+ const n=i=>i.st=="rest"?[[i.x,i.z]]:i.st=="placed"?[i.cells[0],i.cells[i.len-1]]:[];
+ const it=items.find(i=>n(i).some(e=>Math.abs(e[0]-c.x)+Math.abs(e[1]-c.z)<=1));
+ if(!it){say("No item next to this cadet. Stand beside the end of an item.");return}
+ const old=[it.st,it.cells];it.st="carried";it.by=c;it.cells=[];
+ if(cad.some(o=>o.q.length==0&&!walk(o.x,o.z))){it.st=old[0];it.cells=old[1];it.by=null;say("Someone is standing on it. Move everyone off first.");return}
+ c.carry=it;say(`Picked up the ${NM[it.t]}.`)}
+let pd=null,off=1;
+function chk(c,dx,dz,o){const it=c.carry,cells=[];for(let i=0;i<it.len;i++)cells.push([c.x+dx*(o+i),c.z+dz*(o+i)]);const ax=dx?"x":"z",r=e=>({cells,ax,e});
+ if(cells.some(([x,z])=>bs(x,z)=="o"))return r("That would go outside the ground.");
+ if(!cells.some(([x,z])=>Math.abs(x-c.x)+Math.abs(z-c.z)<=1))return r("Too far. The cadet can only lay it right beside himself.");
+ if(items.some(i=>i.st=="placed"&&i.ax==ax&&i.cells.some(a=>cells.some(b=>a[0]==b[0]&&a[1]==b[1]))))return r("Rigidity rule: you can't tie two rigid objects in a straight line.");
+ if(cells.some(([x,z])=>bs(x,z)=="b"))return r("The material would touch blue, which is persons only.");
+ const s=cells.map((q,i)=>bs(q[0],q[1])=="w"?i:-1).filter(i=>i>=0);
+ if(s.length<2)return r("It needs at least 2 supports on white. Sand and red are out of bound for material.");
+ const m=(it.len-1)/2;if(s[0]>m||s[s.length-1]<m)return r("It would tip over. The balance point must lie between the supports.");
+ return r(null)}
+function place(c){const it=c.carry;if(!it){say("Pick up an item first.");return}if(!pd){say("Choose a direction first.");return}
+ const k=chk(c,pd[0],pd[1],off);if(k.e){bad(k.e);return}
+ it.st="placed";it.cells=k.cells;it.ax=k.ax;it.by=null;c.carry=null;vis(it);pd=null;say(`${NM[it.t]} laid down. Cadets can now walk on it.`,"good")}
+const gh=mesh(Bx(1,.1,.7),0x00e676,0,.4,0);gh.material.transparent=true;gh.material.opacity=.6;gh.visible=false;
+const cv=$("c"),ray=new THREE.Raycaster(),v2=new THREE.Vector2(),hit=new THREE.Vector3(),pl=new THREE.Plane(new THREE.Vector3(0,1,0),-.1);
+let dn=0,px=0,py=0,mv=0,sp={r:16,th:0,ph:1},st={r:16,th:0,ph:1};
+function click(e){if(busy)return;const r=cv.getBoundingClientRect();v2.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(v2,cam);
+ const hs=ray.intersectObjects(cad.map(c=>c.m),true);
+ if(hs.length){let o=hs[0].object;while(!o.userData.c)o=o.parent;sel=o.userData.c;ui();return}
+ if(!sel){say("Select a cadet first.");return}
+ if(ray.ray.intersectPlane(pl,hit))move(sel,Math.floor(hit.x+W/2),Math.floor(hit.z+H/2))}
+cv.onpointerdown=e=>{dn=1;mv=0;px=e.clientX;py=e.clientY;cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!dn)return;const dx=e.clientX-px,dy=e.clientY-py;mv+=Math.abs(dx)+Math.abs(dy);px=e.clientX;py=e.clientY;st.th-=dx*.006;st.ph=Math.max(.35,Math.min(1.45,st.ph+dy*.005))};
+cv.onpointerup=e=>{dn=0;if(mv<6)click(e)};cv.onwheel=e=>{e.preventDefault();st.r=Math.max(8,Math.min(50,st.r+e.deltaY*.02))};
+$("pk").onclick=()=>{if(!busy&&sel)pick(sel);else if(!sel)say("Select a cadet first.")};
+document.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{if(busy)return;if(!sel){say("Select a cadet first.");return}if(!sel.carry){say("Pick up an item first.");return}pd=b.dataset.d.split(",").map(Number);off=1});
+$("o-").onclick=()=>off=Math.max(-3,off-1);$("o+").onclick=()=>off=Math.min(6,off+1);
+$("lay").onclick=()=>{if(busy)return;if(!sel){say("Select a cadet first.");return}place(sel);ui()};
+$("rs").onclick=()=>load(lv);$("nx").onclick=()=>{if(lv<3)load(lv+1)};
+LV.forEach((d,i)=>{const b=document.createElement("button");b.textContent=d.n.replace("Obstacle ","Obstacle ");b.onclick=()=>load(i);$("tabs").appendChild(b)});
+function rs(){const v=$("v");R.setSize(v.clientWidth,v.clientHeight,false);cam.aspect=v.clientWidth/v.clientHeight;cam.updateProjectionMatrix()}addEventListener("resize",rs);rs();
+const ring=mesh(new THREE.TorusGeometry(.38,.05,6,20),0x00e676,0,0,0);ring.rotation.x=Math.PI/2;
+const inF=c=>c.x>=LV[lv].F;
+function loop(now){requestAnimationFrame(loop);
+ for(const k in sp)sp[k]+=(st[k]-sp[k])*.1;
+ cam.position.set(sp.r*Math.sin(sp.th)*Math.cos(sp.ph),sp.r*Math.sin(sp.ph),sp.r*Math.cos(sp.th)*Math.cos(sp.ph));cam.lookAt(0,0,0);
+ busy=false;
+ cad.forEach(c=>{if(c.q.length){busy=true;const s=c.q[0];if(!s.t0){s.t0=now;s.fx=c.m.position.x;s.fy=c.m.position.y;s.fz=c.m.position.z}
+  const p=Math.min(1,(now-s.t0)/(s.j?520:300)),ty=(bs(s.x,s.z)=="b"||bs(s.x,s.z)=="w")?.1:.28;
+  c.m.position.set(s.fx+(wx(s.x)-s.fx)*p,s.fy+(ty-s.fy)*p+(s.j?Math.sin(Math.PI*p)*.8:0),s.fz+(wz(s.z)-s.fz)*p);if(p>=1){c.x=s.x;c.z=s.z;c.q.shift()}}
+  else if(!busy){const ty=walk(c.x,c.z)&&bs(c.x,c.z)!="r"&&bs(c.x,c.z)!="."?(bs(c.x,c.z)=="b"||bs(c.x,c.z)=="w"?.1:.28):.28;c.m.position.y+=(ty-c.m.position.y)*.3}});
+ items.forEach(it=>{if(it.st=="carried"){const p=it.by.m.position;it.m.position.set(p.x,p.y+1.7,p.z);it.m.rotation.y=0;it.m.scale.set(.9/it.len,2.2,1.2)}});
+ ring.visible=!!sel;if(sel){ring.position.set(sel.m.position.x,.14,sel.m.position.z)}
+ if(!busy&&!done&&cad.every(inF)&&items.every(i=>i.st=="carried"?inF(i.by):i.st=="rest"&&i.x>=LV[lv].F)){done=performance.now();$("nx").disabled=lv>=3;say(lv>=3?"All obstacles cleared! 🎖️":"Everyone and all material are in. Obstacle cleared. Go to the next one.","good")}
+ const s=t0?Math.floor(((done||now)-t0)/1000):0,inn=cad.filter(inF).length;
+ $("hud").textContent=`${LV[lv].n} · ⏱ ${String((s/60)|0).padStart(2,"0")}:${String(s%60).padStart(2,"0")} · In: ${inn}/${cad.length} · Violations: ${pen}`;
+ $("ol").textContent=off;
+ if(sel&&sel.carry&&pd&&!busy){const k=chk(sel,pd[0],pd[1],off),a=k.cells[0],b=k.cells[k.cells.length-1];gh.visible=true;gh.scale.x=sel.carry.len;gh.position.set((wx(a[0])+wx(b[0]))/2,.42,(wz(a[1])+wz(b[1]))/2);gh.rotation.y=k.ax=="x"?0:Math.PI/2;gh.material.color.set(k.e?0xff3d00:0x00e676);$("why").textContent=k.e?"✗ "+k.e:"✓ Legal position. Press Lay it down."}
+ else{gh.visible=false;if(!(sel&&sel.carry))$("why").textContent="Pick up an item, choose a direction, slide the ghost into place, then lay it down."}
+ R.render(sc,cam)}
+load(0);requestAnimationFrame(loop);
+</script></body></html>
